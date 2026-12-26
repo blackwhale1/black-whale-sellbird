@@ -6,7 +6,7 @@ services:
       args:
         SELLBIRD_UID: ${SELLBIRD_UID:-${HARVEY_UID:-1000}}
         SELLBIRD_GID: ${SELLBIRD_GID:-${HARVEY_GID:-1000}}
-        PYTHON_BASE_IMAGE: ${PYTHON_BASE_IMAGE:-python:3.12-slim-bookworm}
+        PYTHON_BASE_IMAGE: ${PYTHON_BASE_IMAGE:?Set a reviewed Python 3.12 slim-bookworm image digest}
         CLAUDE_CODE_VERSION: ${CLAUDE_CODE_VERSION:?Set a reviewed exact Claude Code version}
         CLAUDE_INSTALLER_SHA256: ${CLAUDE_INSTALLER_SHA256:?Set the SHA256 of the reviewed installer}
     # Dedicated bridge; the published host port is IPv4 loopback only.

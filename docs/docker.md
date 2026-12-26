@@ -52,8 +52,11 @@ reviewed installer bytes**. Choose a supported exact Claude CLI version and
 review the vendor installer or obtain a trusted checksum before setting
 `CLAUDE_CODE_VERSION` and `CLAUDE_INSTALLER_SHA256` (lowercase SHA256).
 A hash calculated from an unreviewed download alone is not an authenticity
-check. There is no fallback to latest or an unchecked installer. For
-production, also set `PYTHON_BASE_IMAGE` to a verified compatible image digest.
+check. There is no fallback to latest or an unchecked installer. Set
+`PYTHON_BASE_IMAGE` to an independently verified
+`python:3.12-slim-bookworm@sha256:<digest>` reference. The Compose build
+requires it and the Dockerfile rejects a mutable tag; the supplied digest is
+the operator's responsibility.
 System packages and the Chromium browser still need image-level vulnerability
 scanning. No Claude login or model call happens at build time. The build
 checks the installed version and required CLI isolation flags.

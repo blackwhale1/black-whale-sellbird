@@ -96,11 +96,17 @@ async def send_approved(state, config, *, client: TwilioClient | None = None,
     due = await state.get_texts(status="approved", limit=limit)
     if not due:
         return report
+    if await state.get_setting("sending_paused"):
+        report["waiting"] = len(due)
+        return report
     client = client or TwilioClient.from_env()
     if client is None:
         report["waiting"] = len(due)
         return report
-    for item in due:
+    for index, item in enumerate(due):
+        if await state.get_setting("sending_paused"):
+            report["waiting"] += len(due) - index
+            break
         decision = await consent.check(state, config, channel="sms", phone=item["phone"],
                                        prospect_id=item["prospect_id"] or "", now=now)
         if not decision.allowed:
@@ -118,6 +124,10 @@ async def send_approved(state, config, *, client: TwilioClient | None = None,
         body = item["body"]
         if not await state.has_texted(item["phone"]) and "stop" not in body.lower():
             body = f"{body} {STOP_LINE}"
+        if await state.get_setting("sending_paused"):
+            await state.set_text_status(item["id"], "approved", only_from=("sending",))
+            report["waiting"] += len(due) - index
+            break
         try:
             result = await client.send(item["phone"], body)
         except TwilioError as e:
@@ -150,16 +160,13 @@ async def read_inbound(state, config, *, client: TwilioClient | None = None) -> 
         messages = await client.inbound_since(since)
     except TwilioError as e:
         logger.warning(f"Texting: could not read inbound texts: {e}")
-        return report
+        return {**report, "read_failed": True}
     country = getattr(getattr(config, "texting", None), "default_country_code", "1")
     for m in messages:
         number = consent.normalise_phone(m["from"], country)
         if not number or not m["sid"] or await state.text_exists(m["sid"]):
             continue
         person_id = await state.prospect_id_for_phone(number)
-        await state.add_text(prospect_id=person_id, phone=number, direction="in", body=m["body"][:1600],
-                             status="received", provider_sid=m["sid"], created_at=m["at"])
-        report["received"] += 1
         if consent.is_stop(m["body"]):
             await state.block_phone(number, reason="opted_out", source="reply STOP")
             for channel in consent.CHANNELS:
@@ -173,6 +180,9 @@ async def read_inbound(state, config, *, client: TwilioClient | None = None) -> 
             await state.add_consent(phone=number, channel="sms", status="granted", prospect_id=person_id,
                                     source="inbound_text", evidence="They texted first: " + m["body"][:160],
                                     recorded_by="sellbird")
+        await state.add_text(prospect_id=person_id, phone=number, direction="in", body=m["body"][:1600],
+                             status="received", provider_sid=m["sid"], created_at=m["at"])
+        report["received"] += 1
     await state.set_setting(LAST_POLL_KEY, datetime.now(timezone.utc).replace(tzinfo=None).isoformat())
     return report
 
@@ -182,5 +192,7 @@ async def tick(state, config) -> dict:
     if not texting_on(config):
         return {}
     inbound = await read_inbound(state, config)
+    if inbound.get("read_failed"):
+        return inbound  # an unread STOP must not be followed by another text
     outbound = await send_approved(state, config)
     return {**inbound, **outbound}

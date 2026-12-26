@@ -216,6 +216,11 @@ class MailProvider(ABC):
         that reads incrementally (Gmail's history) moves on from them only
         now; the others need do nothing."""
 
+    async def acknowledge_read(self) -> bool:
+        """Confirm successful processing; False if additional unread mail is pending."""
+        self.confirm_read()
+        return True
+
     @abstractmethod
     async def test_connection(self) -> tuple[bool, str]:
         """Cheap end-to-end credential check. Returns (ok, detail)."""

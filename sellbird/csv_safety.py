@@ -19,6 +19,6 @@ def safe_cell(value):
     probe = normalized
     while probe and (probe[0].isspace() or unicodedata.category(probe[0]) == "Cf"):
         probe = probe[1:]
-    if normalized.startswith(("\t", "\r", "\n")) or probe.startswith(("=", "+", "-", "@")):
+    if normalized.startswith(("\t", "\r", "\n")) or probe.startswith(("=", "+", "-", "@", "|", "%")):
         return "'" + text
     return text

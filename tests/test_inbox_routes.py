@@ -195,7 +195,8 @@ def test_a_gmail_sign_in_runs_in_the_background_and_connects(env, keychain, monk
 
     def fake_sign_in(kind, address, env_, main=False):
         seen["args"] = (kind, address)
-        return {"refresh_token": "rt-secret", "scope": "x", "obtained_at": 1}
+        from sellbird.integrations.gmail import SCOPE
+        return {"refresh_token": "rt-secret", "scope": SCOPE, "obtained_at": 1}
     monkeypatch.setattr(inbox_routes, "_sign_in", fake_sign_in)
     with _client(env["user"]) as c:
         r = c.post("/api/inboxes/connect/gmail", json={"address": "G@Side.co", "name": "E"})

@@ -10,13 +10,16 @@ a Google Workspace account with an app password, or self-hosted mail.
     SMTP_PASSWORD=        IMAP_PASSWORD=   (defaults to SMTP_PASSWORD)
 
 Sends as the configured persona (name + email). IMAP polling fetches
-UNSEEN inbox messages and marks them seen after retrieval.
+UNSEEN inbox messages without marking them read until the Handler confirms processing.
 """
 
 import asyncio
 import email
 import email.policy
 import imaplib
+import hashlib
+import re
+import ssl
 import logging
 from dataclasses import asdict, dataclass, field
 from email.message import EmailMessage
@@ -97,6 +100,7 @@ class SmtpImapProvider(MailProvider):
     def __init__(self, config, env, *, identity: MailIdentity | None = None,
                  smtp: SmtpSettings | None = None):
         self.config = config
+        self._pending_read: tuple[str, list[bytes]] | None = None
         # Settable: a mailbox transport points it at the inbox it sends from.
         self.identity = identity or identity_from_config(config)
         if smtp is not None:  # another inbox: its own settings, not the .env's
@@ -152,8 +156,9 @@ class SmtpImapProvider(MailProvider):
                 port=self.smtp_port,
                 username=self.smtp_user,
                 password=self.smtp_pass,
-                start_tls=(self.smtp_port == 587),
+                start_tls=(self.smtp_port != 465),
                 use_tls=(self.smtp_port == 465),
+                tls_context=ssl.create_default_context(),
                 timeout=30,
             )
         except Exception as e:
@@ -173,29 +178,99 @@ class SmtpImapProvider(MailProvider):
             logger.error(f"IMAP fetch failed: {problem}")
             raise ImapReadError(problem) from e
 
+    def _connect_imap(self):
+        # imaplib's default context is not certificate-verifying.
+        return imaplib.IMAP4_SSL(self.imap_host, self.imap_port,
+                                ssl_context=ssl.create_default_context(), timeout=30)
+
+    @staticmethod
+    def _select_inbox(conn, *, readonly: bool) -> str:
+        status, _ = conn.select("INBOX", readonly=readonly)
+        if status != "OK":
+            raise ImapReadError("Could not select IMAP INBOX.")
+        _, values = conn.response("UIDVALIDITY")
+        value = values[0] if values else None
+        if not isinstance(value, bytes) or not value.isdigit():
+            raise ImapReadError("IMAP server did not provide UIDVALIDITY.")
+        return value.decode("ascii")
+
+    @staticmethod
+    def _unseen(conn) -> list[bytes]:
+        status, data = conn.uid("SEARCH", None, "UNSEEN")
+        if status != "OK" or not data or not isinstance(data[0], bytes):
+            raise ImapReadError("IMAP search for new mail failed.")
+        ids = data[0].split()
+        if any(not uid.isdigit() for uid in ids):
+            raise ImapReadError("IMAP returned an invalid message UID.")
+        return sorted(ids, key=int)
+
     def _fetch_unseen(self, limit: int) -> list[InboundMessage]:
+        self._pending_read = None
         out: list[InboundMessage] = []
-        conn = imaplib.IMAP4_SSL(self.imap_host, self.imap_port)
+        conn = self._connect_imap()
         try:
             conn.login(self.imap_user, self.imap_pass)
-            conn.select("INBOX")
-            status, data = conn.search(None, "UNSEEN")
-            if status != "OK":
-                raise ImapReadError(f"IMAP search for new mail failed ({status}).")
-            ids = data[0].split()[-limit:]
-            for msg_id in ids:
-                status, parts = conn.fetch(msg_id, "(RFC822)")
-                if status != "OK" or not parts or not isinstance(parts[0], tuple):
-                    continue
-                parsed = self._parse_rfc822(parts[0][1])
-                if parsed:
-                    out.append(parsed)
+            validity = self._select_inbox(conn, readonly=True)
+            ids = self._unseen(conn)[:max(1, limit)]
+            mailbox = hashlib.sha256(
+                f"{self.imap_host.lower()}:{self.imap_port}:{self.imap_user}".encode()
+            ).hexdigest()
+            for uid in ids:
+                status, parts = conn.uid("FETCH", uid, "(UID BODY.PEEK[])")
+                literals = [part for part in (parts or []) if isinstance(part, tuple)
+                            and len(part) == 2 and isinstance(part[0], bytes)
+                            and isinstance(part[1], bytes)]
+                metadata = b" ".join(part[0] if isinstance(part, tuple) else part
+                                     for part in (parts or [])
+                                     if isinstance(part, bytes) or
+                                     (isinstance(part, tuple) and part and isinstance(part[0], bytes)))
+                if (status != "OK" or len(literals) != 1
+                        or not re.search(rb"\bUID " + uid + rb"\b", metadata)):
+                    raise ImapReadError("An unread IMAP message could not be fetched.")
+                parsed = self._parse_rfc822(literals[0][1])
+                if parsed is None:
+                    raise ImapReadError("An unread IMAP message could not be parsed; review it in your mailbox.")
+                # Sequence numbers and Message-ID headers are not reliable
+                # identities. Scope the UID to mailbox and UIDVALIDITY.
+                parsed.provider_id = f"imap:{mailbox}:{validity}:{uid.decode('ascii')}"
+                out.append(parsed)
+            self._pending_read = (validity, ids)
         finally:
             try:
                 conn.logout()
             except Exception:
                 pass
         return out
+
+    async def acknowledge_read(self) -> bool:
+        """Mark just the confirmed batch seen. False when unread mail remains."""
+        return await asyncio.to_thread(self._acknowledge_read)
+
+    def _acknowledge_read(self) -> bool:
+        pending = self._pending_read
+        if pending is None:
+            return False
+        validity, ids = pending
+        if not ids:
+            self._pending_read = None
+            return True
+        conn = self._connect_imap()
+        try:
+            conn.login(self.imap_user, self.imap_pass)
+            if self._select_inbox(conn, readonly=False) != validity:
+                raise ImapReadError("IMAP UIDVALIDITY changed; retry before acknowledging mail.")
+            # Never use sequence numbers: expunge can renumber them.
+            status, _ = conn.uid("STORE", b",".join(ids), "+FLAGS.SILENT", r"(\Seen)")
+            if status != "OK":
+                raise ImapReadError("IMAP could not acknowledge processed mail.")
+            remaining = self._unseen(conn)
+            self._pending_read = None
+            return not remaining
+        finally:
+            try:
+                conn.logout()
+            except Exception:
+                pass
 
     @staticmethod
     def _parse_rfc822(raw: bytes) -> InboundMessage | None:
@@ -242,8 +317,8 @@ class SmtpImapProvider(MailProvider):
         try:
             smtp = aiosmtplib.SMTP(
                 hostname=self.smtp_host, port=self.smtp_port,
-                start_tls=(self.smtp_port == 587),
-                use_tls=(self.smtp_port == 465), timeout=15,
+                start_tls=(self.smtp_port != 465),
+                use_tls=(self.smtp_port == 465), tls_context=ssl.create_default_context(), timeout=15,
             )
             await smtp.connect()
             await smtp.login(self.smtp_user, self.smtp_pass)
@@ -254,7 +329,7 @@ class SmtpImapProvider(MailProvider):
         loop = asyncio.get_event_loop()
 
         def _imap_check():
-            conn = imaplib.IMAP4_SSL(self.imap_host, self.imap_port)
+            conn = self._connect_imap()
             try:
                 conn.login(self.imap_user, self.imap_pass)
             finally:

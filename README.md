@@ -256,3 +256,7 @@ See [CHANGELOG.md](CHANGELOG.md) for what changed in each release, and [follow @
 Sellbird is licensed under the [GNU Affero General Public License v3.0](LICENSE). Harvey releases up to 0.3.x were released under MIT, and that code keeps its MIT notice in [NOTICE](NOTICE).
 
 TrulyInbox links in this project are affiliate links: the maintainer may earn a commission, at no extra cost to you.
+
+### Security-focused fork upgrade notes
+
+See the [security hardening upgrade and release gates](docs/black-whale-security-upgrade.md) before upgrading this development fork.

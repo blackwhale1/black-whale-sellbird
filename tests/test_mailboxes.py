@@ -172,15 +172,16 @@ async def test_smtp_keeps_its_password_in_the_keychain_only(store):
 
 
 @pytest.mark.asyncio
-async def test_an_oauth_sign_in_keeps_only_the_refresh_token(store):
+async def test_a_gmail_sign_in_keeps_refresh_token_and_validated_scope(store):
+    from sellbird.integrations.gmail import SCOPE
     backend = MemorySecretBackend()
     secrets = SecretStore(backend=backend, env={})
     mid = await mailboxes.connect_oauth_mailbox(
         store, secrets, Config, provider="google", address="two@side.co", display_name="",
         warmup_started_at="2026-11-01",
-        token={"refresh_token": "r", "access_token": "a" * 3000, "scope": "x"})
+        token={"refresh_token": "r", "access_token": "a" * 3000, "scope": SCOPE})
     stored = json.loads(backend.get_password("sellbird", f"mailbox:{mid}:oauth"))
-    assert stored == {"refresh_token": "r"}
+    assert stored == {"refresh_token": "r", "scope": SCOPE}
     assert (await store.get_mailbox(mid))["warmup_started_at"] == "2026-11-01"
 
 

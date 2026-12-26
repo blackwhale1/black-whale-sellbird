@@ -276,3 +276,14 @@ def test_the_agent_may_draft_and_ask_but_never_approve_or_record_a_yes():
     assert not agent_may("POST", "/api/texts/t1/approve")
     assert not agent_may("POST", "/api/consent")
     assert not agent_may("POST", "/api/phone-blocks/remove")
+
+
+def test_global_pause_holds_approved_texts(state):
+    _yes(state)
+    text_id = run(texting.draft(state, _config(), prospect_id="p1", body="Hello"))["id"]
+    assert run(state.set_text_status(text_id, "approved", only_from=("pending_review",)))
+    run(state.set_setting("sending_paused", "owner pause"))
+    fake = FakeTwilio()
+    assert run(texting.send_approved(state, _config(), client=fake, now=NOON))["waiting"] == 1
+    assert fake.sent == []
+    assert run(state.get_text(text_id))["status"] == "approved"

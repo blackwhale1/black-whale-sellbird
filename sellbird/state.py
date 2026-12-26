@@ -1915,12 +1915,16 @@ class StateManager:
         in_reply_to: str = "",
         approved_by: str = "",
         mailbox_id: str = "",
+        reply_key: str = "",
     ) -> str | None:
         """Queue one outgoing email. Returns its id, or None when the
         (campaign, prospect, step) slot already exists — the double-send guard.
         ``approved_by="autopilot"`` when it's queued approved on autopilot.
         ``mailbox_id`` is the inbox it leaves from ('' = the main mailbox)."""
-        item_id = _new_id()
+        # Stable internal ID for a reply whose processing may be retried
+        # after the outbox was committed but before inbox acknowledgement.
+        item_id = (uuid.uuid5(uuid.NAMESPACE_URL, "sellbird:inbound:" + reply_key).hex
+                   if kind == "reply" and reply_key else _new_id())
         async with self._connect() as db:
             cursor = await db.execute(
                 """INSERT OR IGNORE INTO outbox

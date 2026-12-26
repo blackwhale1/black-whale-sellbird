@@ -355,6 +355,9 @@ class Sender:
         # approval here. Fail closed rather than silently bypass the setting,
         # including retries of an already-created remote campaign.
         await sync_sending_mode(self.config, self.state)
+        if await self.state.get_setting(KILL_SWITCH_KEY):
+            logger.warning("Sender: campaign deployment held while sending is paused.")
+            return
         if getattr(self.config.channels.email, "require_approval", True):
             logger.warning(
                 "Sender: Instantly campaign held because require_approval is true. "
@@ -396,6 +399,8 @@ class Sender:
                 f"{campaign_id}. Resuming deploy instead of recreating."
             )
         else:
+            if await self.state.get_setting(KILL_SWITCH_KEY):
+                return
             instantly_campaign = await self.instantly.create_campaign(campaign.name)
             if not instantly_campaign or not isinstance(instantly_campaign, dict):
                 logger.error(f"Sender: Failed to create Instantly campaign: {campaign.name}")
@@ -422,6 +427,8 @@ class Sender:
         ]
 
         await self.state.remember_footer_lines(compliance_footer_lines(self.config))
+        if await self.state.get_setting(KILL_SWITCH_KEY):
+            return
         result = await self.instantly.set_campaign_emails(campaign_id, sequences)
         if result is None:
             logger.error(f"Sender: Failed to set emails for campaign {campaign_id}")
@@ -488,6 +495,8 @@ class Sender:
                 logger.info(
                     f"Sender: Leads for '{campaign.name}' already staged. Retrying activation."
                 )
+                if await self.state.get_setting(KILL_SWITCH_KEY):
+                    return
                 if await self.instantly.activate_campaign(campaign_id) is not None:
                     await self.state.update_campaign(campaign.id, status="active")
                     logger.info(f"Sender: Campaign '{campaign.name}' activated on retry.")
@@ -525,6 +534,8 @@ class Sender:
             for p in prospects
         ]
 
+        if await self.state.get_setting(KILL_SWITCH_KEY):
+            return
         result = await self.instantly.add_leads(campaign_id, leads)
         if result is None:
             logger.error(f"Sender: Failed to add leads to campaign {campaign_id}")
@@ -537,6 +548,8 @@ class Sender:
             await self.state.update_prospect_status(prospect.id, "contacted")
 
         # 4. Activate campaign
+        if await self.state.get_setting(KILL_SWITCH_KEY):
+            return
         result = await self.instantly.activate_campaign(campaign_id)
         if result is None:
             logger.error(
@@ -1188,6 +1201,13 @@ class Sender:
                                                     error=f"held: {NO_HEADERS_HOLD}")
                 continue
             extra = {"headers": headers} if headers else {}
+            if await self.state.get_setting(KILL_SWITCH_KEY):
+                # Nothing was sent yet. Leave approval intact; retry only
+                # after the owner resumes. In-flight provider calls cannot
+                # be recalled by a local pause.
+                await self.state.update_outbox_item(item["id"], status="approved",
+                                                    error="held: sending paused")
+                break
             try:
                 result = await provider.send_email(
                     item["to_email"], item["subject"], body,

@@ -104,7 +104,7 @@ def _env():
 
 @pytest.mark.asyncio
 async def test_gmail_sends_as_the_identity_it_was_given_with_its_own_tokens():
-    sent, tokens = [], _Tokens({"refresh_token": "r"})
+    sent, tokens = [], _Tokens({"refresh_token": "r", "scope": gmail.SCOPE})
     provider = gmail.GmailProvider(_config(), _env(), _gmail_transport(sent),
                                    identity=MailIdentity("sales@example.org", "Sam"),
                                    tokens=tokens)
@@ -118,7 +118,7 @@ async def test_gmail_sends_as_the_identity_it_was_given_with_its_own_tokens():
 @pytest.mark.asyncio
 async def test_gmail_defaults_to_the_persona_and_the_token_file(monkeypatch):
     sent = []
-    monkeypatch.setattr(gmail, "_load_token", lambda: {"refresh_token": "r"})
+    monkeypatch.setattr(gmail, "_load_token", lambda: {"refresh_token": "r", "scope": gmail.SCOPE})
     provider = gmail.GmailProvider(_config(), _env(), _gmail_transport(sent))
     assert (await provider.send_email("lee@example.net", "Hello", "Hi.")).ok
     msg = email.message_from_bytes(base64.urlsafe_b64decode(sent[0]["raw"]))

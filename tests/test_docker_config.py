@@ -44,6 +44,9 @@ def test_dockerfile_uses_hashed_dependencies_and_validates_installer():
     assert "sha256sum -c -" in text
     assert text.index("sha256sum -c -") < text.index('bash "$installer"')
     assert "CLAUDE_CODE_VERSION" in text
+    assert "ARG PYTHON_BASE_IMAGE=python:" not in text
+    assert "slim-bookworm@sha256:" in text
+    assert service()["build"]["args"]["PYTHON_BASE_IMAGE"].startswith("${PYTHON_BASE_IMAGE:?")
     assert "SELLBIRD_HOME=/state" in text
     assert "PYTHONSAFEPATH=1" in text
     assert "DISABLE_UPDATES=1" in text

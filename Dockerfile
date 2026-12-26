@@ -1,7 +1,9 @@
 # Linux/amd64, Python 3.12: matches the hash-locked Python dependencies.
-# Override with a reviewed python:3.12-slim-bookworm@sha256:... digest for production.
-ARG PYTHON_BASE_IMAGE=python:3.12-slim-bookworm
+# A reviewed immutable digest is mandatory; no floating tag fallback.
+ARG PYTHON_BASE_IMAGE
 FROM ${PYTHON_BASE_IMAGE}
+ARG PYTHON_BASE_IMAGE
+RUN printf '%s' "$PYTHON_BASE_IMAGE" | grep -Eq '^python:3\.12-slim-bookworm@sha256:[a-f0-9]{64}$'
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

@@ -194,7 +194,7 @@ async def test_a_garbled_token_answer_is_no_token_not_a_crash(monkeypatch, expir
         {'text': body} if isinstance(body, str) else {'json': body})))
     client = httpx.AsyncClient
     monkeypatch.setattr(gmail.httpx, 'AsyncClient', lambda **kw: client(transport=transport, **kw))
-    monkeypatch.setattr(gmail, '_load_token', lambda: {'refresh_token': 'r'})
+    monkeypatch.setattr(gmail, '_load_token', lambda: {'refresh_token': 'r', 'scope': gmail.SCOPE})
     p = GmailProvider(SimpleNamespace(), SimpleNamespace(gmail_client_id='i', gmail_client_secret='s'))
     token = await p._token()
     assert token in (None, 't')

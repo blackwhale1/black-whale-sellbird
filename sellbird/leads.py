@@ -135,8 +135,8 @@ async def record_unreadable(state, *, subject: str, body: str, dedup_key: str, m
 
 async def queue_answer(state, config, lead_id: str, *, body: str, subject: str = "", by: str = "you") -> dict:
     """Put a first answer to this lead in the Outbox. It waits for approval:
-    always by default, or as your sending mode says when
-    ``inbound.answers_wait_for_approval`` is false."""
+    always for agent-generated drafts; owner-written drafts can follow
+    the sending mode when ``inbound.answers_wait_for_approval`` is false."""
     lead = await state.get_lead(lead_id)
     if lead is None:
         return {"success": False, "message": "There is no such lead."}
@@ -167,7 +167,8 @@ async def queue_answer(state, config, lead_id: str, *, body: str, subject: str =
             thread=[Message(sender="prospect", content=their_words(lead) or "(no message)")]))
     inbound = getattr(config, "inbound", None)
     email_cfg = getattr(getattr(config, "channels", None), "email", None)
-    waits = getattr(inbound, "answers_wait_for_approval", True) or getattr(email_cfg, "require_approval", True)
+    waits = (by != "you" or getattr(inbound, "answers_wait_for_approval", True)
+             or getattr(email_cfg, "require_approval", True))
     outbox_id = await state.add_outbox_item(
         prospect_id=lead["prospect_id"], conversation_id=convo_id, kind="reply", to_email=lead["email"],
         subject=subject, body=body, send_at=_now(), status="pending_review" if waits else "approved",
