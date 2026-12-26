@@ -840,6 +840,11 @@ class Sender:
             colleague = await self.state.colleague_who_replied(prospect.id)
             if colleague:
                 return "cancelled", f"{COLLEAGUE_REPLIED} ({colleague})"
+        # A permanent do-not-contact prohibition takes precedence over a
+        # fixable footer configuration issue. Never leave a prohibited
+        # recipient approved merely because the footer is also missing.
+        if listed := do_not_contact_match(item["to_email"], live_do_not_contact(self.config)):
+            return "failed", f"gate: '{listed}' is on the do-not-contact list"
         # Human approval cannot override mandatory cold-email footer fields.
         # Keep the approval so it can be retried after the owner fixes config;
         # replies can still go out and suppression rules above still apply.

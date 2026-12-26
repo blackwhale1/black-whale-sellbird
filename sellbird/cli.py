@@ -211,7 +211,8 @@ def cmd_dashboard(args):
             # The unlock link for an already-running dashboard.
             print(dashboard_url(host=args.host, port=args.port))
             return
-        start_dashboard(host=args.host, port=args.port)
+        start_dashboard(host=args.host, port=args.port,
+                        container_published=getattr(args, "container_published", False))
     except (DashboardSetupError, TokenError) as e:
         print(f"\n  Dashboard not started: {e}\n")
         sys.exit(2)
@@ -1326,6 +1327,12 @@ def cmd_recommended(args):
 def main():
     from sellbird.textio import utf8_stdio
     utf8_stdio()
+    from sellbird.container_runtime import ContainerSecurityError, prepare_image_runtime
+    try:
+        prepare_image_runtime()
+    except ContainerSecurityError as e:
+        print(f"  Unsafe container configuration: {e}", file=sys.stderr)
+        sys.exit(2)
     from sellbird.paths import PROJECT_ROOT
     project_root = str(PROJECT_ROOT)
 
@@ -1374,6 +1381,8 @@ def main():
                      help="Loopback address to listen on (default: 127.0.0.1; "
                           "other addresses are refused)")
     sub.add_argument("--port", type=int, default=5555, help="Port (default: 5555)")
+    sub.add_argument("--container-published", action="store_true",
+                     help="Docker image only: use the Compose loopback port mapping")
     sub.add_argument("--url", action="store_true",
                      help="Print the unlock link (with its token) and exit")
     sub.set_defaults(func=cmd_dashboard)

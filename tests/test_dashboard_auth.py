@@ -693,6 +693,32 @@ def test_loopback_bind_prints_a_fragment_link(env, monkeypatch, capsys, host, sh
     assert calls[0]["log_level"] == "warning"
 
 
+def test_container_publishing_requires_explicit_image_opt_in(env, monkeypatch):
+    import uvicorn
+    monkeypatch.delenv("SELLBIRD_DOCKER_IMAGE", raising=False)
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: pytest.fail("must not start"))
+    with pytest.raises(dash.DashboardSetupError, match="Container publishing requires"):
+        dash.start_dashboard(container_published=True)
+
+
+def test_container_published_keeps_loopback_url_and_token_out_of_logs(env, monkeypatch, capsys):
+    import uvicorn
+    original = dash.Path.is_file
+    monkeypatch.setenv("SELLBIRD_DOCKER_IMAGE", "1")
+    monkeypatch.setattr(dash.Path, "is_file", lambda p: str(p) == "/.dockerenv" or original(p))
+    calls = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **k: calls.append(k))
+    dash.start_dashboard(container_published=True)
+    assert calls[0]["host"] == "0.0.0.0"
+    assert calls[0]["proxy_headers"] is False
+    assert env["token"] not in capsys.readouterr().out
+    assert dash.dashboard_url().startswith("http://127.0.0.1:5555/#token=")
+    with pytest.raises(dash.DashboardSetupError, match="Container publishing requires"):
+        dash.start_dashboard(port=5556, container_published=True)
+    with pytest.raises(dash.DashboardSetupError, match="only listens"):
+        dash.start_dashboard(host="0.0.0.0", container_published=True)
+
+
 def test_startup_fails_closed_without_a_usable_token(env, monkeypatch):
     import uvicorn
     monkeypatch.setattr(uvicorn, "run", lambda *a, **k: pytest.fail("must not start"))

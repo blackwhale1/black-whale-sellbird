@@ -4759,17 +4759,31 @@ def build_app(*, guard: Middleware | None = None, routers: Sequence[APIRouter] =
     return new
 
 
-def start_dashboard(host: str = "127.0.0.1", port: int = 5555):
-    """Start the dashboard server (loopback only, token required)."""
+def start_dashboard(host: str = "127.0.0.1", port: int = 5555, *,
+                    container_published: bool = False):
+    """Loopback by default; explicit Docker Compose port mapping only."""
     import uvicorn
 
     try:
         bind = _check_loopback_bind(host)
+        if container_published and (
+                os.environ.get("SELLBIRD_DOCKER_IMAGE") != "1"
+                or not Path("/.dockerenv").is_file()
+                or bind != "127.0.0.1" or port != 5555):
+            raise DashboardSetupError(
+                "Container publishing requires the Sellbird Docker image and "
+                "the documented loopback-only Compose port mapping.")
         url = dashboard_url(host, port)
     except (DashboardSetupError, auth.TokenError) as e:
         raise DashboardSetupError(str(e)) from e
 
-    print(f"\n  Sellbird Dashboard running. Open this link to unlock it:\n\n    {url}\n")
+    if container_published:
+        # Container logs are retained by the Docker daemon. Never print the
+        # owner's bearer token there; request the unlock URL interactively.
+        print("\n  Sellbird Dashboard running on the Compose loopback mapping.")
+        print("  Unlock privately: docker compose exec sellbird python -m sellbird dashboard --url")
+    else:
+        print(f"\n  Sellbird Dashboard running. Open this link to unlock it:\n\n    {url}\n")
     print(f"  The token is stored in {token_store.path} (owner-only). Keep the link")
     print("  private; anyone with it can use the dashboard. Press Ctrl+C to stop.\n")
     if os.name == "nt":
@@ -4778,7 +4792,8 @@ def start_dashboard(host: str = "127.0.0.1", port: int = 5555):
     from sellbird import dashboard_instance
     dashboard_instance.write(DB_PATH.parent, host=bind, port=port, instance=INSTANCE_ID)
     try:
-        uvicorn.run(app, host=bind, port=port, log_level="warning",
+        uvicorn.run(app, host="0.0.0.0" if container_published else bind,
+                    port=port, log_level="warning",
                     proxy_headers=False, server_header=False, date_header=False)
     finally:
         dashboard_instance.remove(DB_PATH.parent, instance=INSTANCE_ID)

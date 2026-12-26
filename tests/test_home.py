@@ -1,7 +1,7 @@
 """The home folder: where config, knowledge and state live for each install.
 
 A checkout stays in place, a pipx install gets a per-user folder seeded from
-the wheel's shared data, Docker pins /app, and SELLBIRD_HOME beats them all.
+the wheel's shared data, Docker pins /state, and SELLBIRD_HOME beats them all.
 The config lookup and the setup check must follow the home, not whatever
 sellbird.yaml happens to sit in the working directory.
 """
@@ -102,7 +102,7 @@ def test_the_test_run_uses_the_checkout():
 
 def test_dockerfile_pins_home():
     text = (ROOT / "Dockerfile").read_text(encoding="utf-8")
-    assert "SELLBIRD_HOME=/app" in text
+    assert "SELLBIRD_HOME=/state" in text
 
 
 def test_docker_app_is_not_a_checkout_but_pinned_home_wins(tmp_path):

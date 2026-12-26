@@ -18,7 +18,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Topic :: Office/Business",
 ]
-# Keep in sync with requirements.txt (used by Docker builds).
+# Keep in sync with requirements.txt (source for the Docker dependency lock).
 dependencies = [
     "pyyaml>=6.0.1,<7",
     "python-dotenv>=1.0.1,<2",
