@@ -199,7 +199,7 @@ def test_every_open_role_shows_and_unlabelled_signals_keep_their_code(client):
 
 
 def test_an_approved_edit_is_what_gets_sent(client):
-    from tests.test_outbox_native import FakeProvider, make_sender
+    from tests.test_outbox_native import Cfg, FakeProvider, make_sender
     state, item_id = asyncio.run(_seed(client.db_path))
     client.post(f"/api/outbox/{item_id}/edit",
                 json={"subject": "your portal", "body": "Hello Brightline Portals team,\n\nSam"})
@@ -214,8 +214,8 @@ def test_an_approved_edit_is_what_gets_sent(client):
         return provider.sent
     sent = asyncio.run(send())
     # The edit as saved, with the compliance footer the Sender adds underneath.
-    assert [(m["subject"], m["body"].split("\n\n" + LINE)[0]) for m in sent] == [
-        ("your portal", "Hello Brightline Portals team,\n\nSam")]
+    assert [(m["subject"], m["body"]) for m in sent] == [
+        ("your portal", "Hello Brightline Portals team,\n\nSam\n\n" + Cfg.compliance.postal_address + "\n" + LINE)]
 
 
 def test_a_closed_role_shows_as_not_hiring_to_the_reviewer(client):

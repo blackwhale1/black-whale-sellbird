@@ -83,8 +83,9 @@ def test_the_agent_gets_a_code_and_the_pane_gets_a_session_not_the_token(client,
         assert got.status_code == 200
         pane = got.json()["token"]
         assert pane != dash.token_store.get() and pane != dash.agent_token_store.get()
-        # The pane is the person's session: it can do what they can, the agent can't.
-        assert http.get("/api/settings", headers={"Authorization": f"Bearer {pane}"}).status_code == 200
+        # A delegated pane can read approved routes, but not owner-only settings.
+        assert http.get("/api/today", headers={"Authorization": f"Bearer {pane}"}).status_code == 200
+        assert http.get("/api/settings", headers={"Authorization": f"Bearer {pane}"}).status_code == 403
         assert agent.get("/api/settings").status_code == 403
         # Used once.
         assert _redeem(http, made["code"]).status_code == 401
@@ -275,7 +276,7 @@ def test_connect_buttons_are_yours_alone_not_a_pane_or_the_agent(client, agent, 
                         lambda a, act: calls.append((a, act)) or {"success": True, "next": "x"})
     body = {"agent": "claude-desktop", "action": "connect"}
 
-    # A pane your agent opened counts as you elsewhere, but not here.
+    # A delegated pane is never the owner.
     code = agent.post("/api/pane/code").json()["code"]
     with _browser() as http:
         pane = _redeem(http, code).json()["token"]
@@ -412,3 +413,43 @@ def test_the_setup_line_reads_as_one_sentence(client):  # noqa: F811
     if item:
         parts = item["detail"].split(", ")
         assert all(p[:1].islower() for p in parts[1:]), item["detail"]
+
+
+@pytest.mark.parametrize("all_items", [True, False])
+def test_only_owner_dashboard_can_approve_outbound_email(client, agent, all_items):
+    """A restricted browser session cannot grant human approval."""
+    import asyncio
+    from sellbird.state import StateManager
+    from tests.test_outbox_native import seed_prospect
+
+    state = StateManager(str(client.db_path))
+    async def seed():
+        pid = await seed_prospect(state, email="test@example.test", status="queued")
+        return await state.add_outbox_item(
+            prospect_id=pid, to_email="test@example.test", subject="Fictional note",
+            body="A test draft.", status="pending_review", kind="sequence",
+            send_at="2030-01-01T00:00:00")
+    item_id = asyncio.run(seed())
+    assert item_id
+    path = "/api/outbox/approve-all" if all_items else f"/api/outbox/{item_id}/approve"
+    h = _pane_headers(agent)
+    with _browser() as http:
+        assert http.post(path, headers=h).status_code == 403
+    assert agent.post(path).status_code == 403
+    item = asyncio.run(state.get_outbox_item(item_id))
+    assert item["status"] == "pending_review" and not item["approved_by"]
+    assert client.post(path).status_code == 200
+    item = asyncio.run(state.get_outbox_item(item_id))
+    assert item["status"] == "approved" and item["approved_by"] == "you"
+
+
+@pytest.mark.parametrize("path,body", [
+    ("/api/texts/fictional/approve", {}),
+    ("/api/settings/env", {"SMTP_HOST": "example.test"}),
+    ("/api/suppressions/fictional/remove", {}),
+    ("/api/social/posts/fictional/approve", {}),
+])
+def test_panes_cannot_perform_privileged_mutations(client, agent, path, body):
+    h = _pane_headers(agent)
+    with _browser() as http:
+        assert http.post(path, headers=h, json=body).status_code == 403

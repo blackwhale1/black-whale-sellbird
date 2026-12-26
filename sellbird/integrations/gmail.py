@@ -47,7 +47,10 @@ TOKEN_FILE = PROJECT_ROOT / "data" / "gmail_token.json"
 API_BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
-SCOPE = "https://www.googleapis.com/auth/gmail.modify"
+# This integration reads messages/history and sends RFC822 messages directly.
+# It never edits or deletes messages or labels; do not request gmail.modify.
+SCOPE = ("https://www.googleapis.com/auth/gmail.readonly "
+         "https://www.googleapis.com/auth/gmail.send")
 LOOPBACK_PORT = 8765
 MAX_INBOX_PAGES = 40
 # A full 7-day read runs at least this often, whatever the history says.
@@ -89,12 +92,8 @@ def _load_token() -> dict | None:
 
 def _save_token(data: dict):
     token_file = current_home().gmail_token_file
-    token_file.parent.mkdir(parents=True, exist_ok=True)
-    token_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    try:
-        token_file.chmod(0o600)
-    except OSError:
-        pass
+    from sellbird.textio import write_private_text
+    write_private_text(token_file, json.dumps(data, indent=2))
 
 
 class GmailProvider(MailProvider):
@@ -678,9 +677,15 @@ def run_auth_flow(client_id: str, client_secret: str, *,
         print("  Google returned no refresh token. Remove Sellbird from your"
               " account's third-party access list and retry.")
         return False
+    granted = data.get("scope", SCOPE)
+    # New sign-ins must not retain broader grants from an older authorization.
+    if not isinstance(granted, str) or set(granted.split()) != set(SCOPE.split()):
+        print("  Gmail granted unexpected permissions. Revoke the previous Sellbird "
+              "authorization in your Google account and sign in again.")
+        return False
     record = {
         "refresh_token": data["refresh_token"],
-        "scope": data.get("scope", SCOPE),
+        "scope": granted,
         "obtained_at": int(time.time()),
     }
     if not _store_authorized(record, data.get("access_token", ""), save=save,

@@ -12,7 +12,7 @@ import dns.exception
 import pytest
 
 from sellbird import deliverability as d
-from sellbird.config import EmailChannelConfig, WarmupConfig
+from sellbird.config import ComplianceConfig, EmailChannelConfig, WarmupConfig
 from tests.test_outbox_native import (  # noqa: F401  (state is a fixture)
     FakeProvider, make_sender, seed_prospect, state,
 )
@@ -101,7 +101,8 @@ async def test_the_ramp_leaves_instantly_alone(state, monkeypatch):
     warm_start = (date.today() - timedelta(days=14)).isoformat()
     config = SimpleNamespace(channels=SimpleNamespace(email=EmailChannelConfig(
         provider="instantly", require_approval=False, max_daily_sends=50,
-        warmup=WarmupConfig(start_date=warm_start, min_days=14, start_sends=3))))
+        warmup=WarmupConfig(start_date=warm_start, min_days=14, start_sends=3))),
+        compliance=ComplianceConfig(postal_address="Test Co, 100 Main St, Austin, TX 78701"))
     sender = Sender(None, state, config, EnvConfig())
     sender.instantly = AsyncMock()
     sender.instantly.set_campaign_emails.return_value = {}

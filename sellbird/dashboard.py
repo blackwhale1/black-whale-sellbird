@@ -1501,9 +1501,12 @@ async def draft_text(request: Request):
 
 
 @app.post("/api/texts/{text_id}/approve")
-async def approve_text(text_id: str):
+async def approve_text(text_id: str, request: Request):
     """Approve one drafted text. It is sent once the consent check allows:
     at once, or when quiet hours end."""
+    refused = _yours_alone(request)
+    if refused:
+        return refused
     from sellbird import texting
     state = _state()
     await state.init_db()
@@ -1967,7 +1970,7 @@ async def send_test_event():
 
 def _who(request: Request) -> str:
     """"agent" when the coding agent made this call, else "you"."""
-    return "agent" if getattr(request.state, "principal", "user") == "agent" else "you"
+    return "agent" if getattr(request.state, "principal", "user") in {"agent", "pane"} else "you"
 
 
 # ── Email records, opt-outs and bounces, your agent, limits, one person ──
@@ -2088,7 +2091,7 @@ async def export_suppressions():
         rows = await state.list_suppressions(limit=1000, offset=offset)
         for r in rows:
             writer.writerow([_csv_safe(r["kind"]), _csv_safe(r["value"]), _csv_safe(r["reason"]),
-                             _csv_safe(r["source"]), r["created_at"]])
+                             _csv_safe(r["source"]), _csv_safe(r["created_at"])])
         if len(rows) < 1000:
             break
         offset += 1000
@@ -2097,9 +2100,8 @@ async def export_suppressions():
 
 
 def _csv_safe(value) -> str:
-    """A cell a spreadsheet won't run as a formula."""
-    text = str(value or "")
-    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+    from sellbird.csv_safety import safe_cell
+    return str(safe_cell(value))
 
 
 @app.get("/api/agent")
@@ -2237,9 +2239,8 @@ async def set_agent_access(request: Request):
 
 def _yours_alone(request: Request):
     """Only the person's own dashboard sign-in. A browser pane the agent
-    opened (principal "pane") counts as you for reading and everyday work,
-    but never for what gives the agent more reach: wiring Sellbird into an
-    agent, letting the agent back in, resuming sending, autopilot."""
+    opened (principal "pane") is an agent-delegated session, not proof
+    of human consent. Privileged actions require the owner token."""
     if getattr(request.state, "principal", "") != "user":
         return _refuse("Only you can do this, from your own dashboard link, not from a "
                        "browser pane your agent opened.", 403)
@@ -2855,7 +2856,10 @@ async def set_sending_mode(request: Request):
 
 
 @app.post("/api/outbox/approve-all")
-async def outbox_approve_all():
+async def outbox_approve_all(request: Request):
+    refused = _yours_alone(request)
+    if refused:
+        return refused
     try:
         state = _state()
         await state.init_db()
@@ -2867,7 +2871,10 @@ async def outbox_approve_all():
 
 
 @app.post("/api/outbox/{item_id}/approve")
-async def outbox_approve(item_id: str):
+async def outbox_approve(item_id: str, request: Request):
+    refused = _yours_alone(request)
+    if refused:
+        return refused
     try:
         state = _state()
         await state.init_db()
@@ -4580,11 +4587,8 @@ async def preview_cohort(request: Request):
 
 
 def _csv_cell(value):
-    text = str(value or "")
-    # Spreadsheet software may ignore leading whitespace before formulas.
-    if text.lstrip().startswith(("=", "+", "-", "@")) or text.startswith(("\t", "\r", "\n")):
-        return "'" + text
-    return text
+    from sellbird.csv_safety import safe_cell
+    return safe_cell(value)
 
 
 @app.get("/api/cohort.csv")

@@ -362,6 +362,9 @@ class Sender:
                 "channels.email.require_approval: false for Instantly autopilot."
             )
             return
+        if notice := compliance_notice(self.config):
+            logger.warning(f"Sender: {notice}")
+            return
         logger.info(f"Sender: Deploying campaign '{campaign.name}'...")
 
         # 0. Validate before touching the network
@@ -837,6 +840,12 @@ class Sender:
             colleague = await self.state.colleague_who_replied(prospect.id)
             if colleague:
                 return "cancelled", f"{COLLEAGUE_REPLIED} ({colleague})"
+        # Human approval cannot override mandatory cold-email footer fields.
+        # Keep the approval so it can be retried after the owner fixes config;
+        # replies can still go out and suppression rules above still apply.
+        if item["kind"] == "sequence" and (notice := compliance_notice(self.config)):
+            logger.warning(f"Sender: {notice}")
+            return "approved", notice[:300]
         # Sellbird's writing rules (no dashes, no exclamation marks, no AI
         # phrases): a draft that breaks them waits for an edit instead of
         # going out. Length and shape were checked when it was written, so an

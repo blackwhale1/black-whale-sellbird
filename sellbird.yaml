@@ -123,7 +123,7 @@ usage:
 compliance:
   # Added under every cold email (never replies). US law (CAN-SPAM) requires a
   # postal address you receive mail at: a street address, PO box or virtual
-  # mailbox. Until it's set, cold email still sends, with a warning.
+  # mailbox. Cold email is held until both required footer fields are set.
   postal_address: ""
   # Any wording works: Sellbird reads every reply for a request to stop.
   opt_out_line: "Not interested? Just let me know and I won't email you again."

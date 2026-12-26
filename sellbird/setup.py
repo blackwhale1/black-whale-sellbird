@@ -860,11 +860,8 @@ class SetupWizard:
                 merged[key] = value
 
         lines = [f"{key}={value}" for key, value in merged.items()]
-        ENV_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        try:
-            ENV_FILE.chmod(0o600)  # credentials — owner read/write only
-        except OSError:
-            pass
+        from sellbird.textio import write_private_text
+        write_private_text(ENV_FILE, "\n".join(lines) + "\n")
         logger.info(f"Wrote {ENV_FILE}")
 
     def _write_config(self):

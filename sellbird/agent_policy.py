@@ -13,6 +13,9 @@ You can also cut the agent off altogether (dashboard, Set up, Your agent):
 while that switch is off every agent request answers 403, and every agent
 request, allowed or refused, is written to a log you can read there.
 
+Agent-created browser panes are limited to reading approved API routes and a
+small set of safety and navigation actions. They never grant owner authority.
+
 The list is an allowlist on purpose: a route added to the dashboard later is
 yours until someone decides the agent may call it. An extension adds its own
 agent routes with ``registry.add_agent_route`` (sellbird.extensions).
@@ -174,7 +177,7 @@ def describe(path: str) -> str:
 
 USER_ONLY = {
     "error": "user_only",
-    "message": "Only the user can do this, in the Sellbird dashboard.",
+    "message": "Only the owner can do this from their own Sellbird dashboard sign-in.",
 }
 
 
@@ -197,9 +200,29 @@ AGENT_OFF = {
 }
 
 
+# A pane sign-in code is visible to the agent. Treat a pane as an untrusted
+# delegated session, never as evidence of human approval. These exceptions
+# cannot increase sending authority; the two stateful switches additionally
+# enforce owner-only escalation in their endpoint handlers.
+_PANE_READS = frozenset({"/api/agent", "/api/navigate/next", "/api/pane/sessions"})
+_PANE_WRITES = frozenset({
+    "/api/sending/pause", "/api/sending-mode", "/api/agent/access",
+    "/api/pane/sign-out", "/api/navigate/ack",
+})
+
+
+def pane_may(method: str, path: str) -> bool:
+    method = method.upper()
+    if method in ("GET", "HEAD"):
+        return path in _PANE_READS or agent_may(method, path)
+    if method == "POST":
+        return path in _PANE_WRITES or bool(re.fullmatch(r"/api/inboxes/[^/]+/pause", path))
+    return False
+
+
 class AgentPolicy:
     """ASGI middleware, inside DashboardGuard: a request made with the agent's
-    token reaches only the allowed routes, and none at all while the user has
+    token or delegated browser pane reaches only its allowed routes, and none at all while the user has
     switched agent access off. ``is_off`` answers that; ``record`` is told
     the method, path and status of every agent request. Both are optional and
     neither may break a request: a failure in either is swallowed."""
@@ -226,7 +249,8 @@ class AgentPolicy:
         await self._note(scope, 403)
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or (scope.get("state") or {}).get("principal") != "agent":
+        principal = (scope.get("state") or {}).get("principal")
+        if scope["type"] != "http" or principal not in {"agent", "pane"}:
             return await self.app(scope, receive, send)
         off = False
         if self.is_off is not None:
@@ -236,9 +260,13 @@ class AgentPolicy:
                 off = True   # can't tell: closed is the safe answer for an off switch
         if off:
             return await self._refuse(scope, send, AGENT_OFF)
-        from sellbird import extensions
-        extra = _compile(extensions.registry().agent_routes)
-        if not agent_may(scope["method"], scope["path"], extra):
+        if principal == "pane":
+            allowed = pane_may(scope["method"], scope["path"])
+        else:
+            from sellbird import extensions
+            extra = _compile(extensions.registry().agent_routes)
+            allowed = agent_may(scope["method"], scope["path"], extra)
+        if not allowed:
             return await self._refuse(scope, send, USER_ONLY)
         seen = {"status": 0}
 

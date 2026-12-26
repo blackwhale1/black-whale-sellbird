@@ -9,7 +9,7 @@ import yaml
 
 from sellbird.agents.handler import Handler
 from sellbird.agents.sender import Sender
-from sellbird.config import BrainConfig, EnvConfig, LinkedInChannelConfig
+from sellbird.config import BrainConfig, ComplianceConfig, EnvConfig, LinkedInChannelConfig
 from sellbird.models.campaign import Campaign, EmailStep
 from sellbird.models.prospect import Prospect
 from sellbird.paths import PROJECT_ROOT
@@ -26,6 +26,7 @@ async def state(tmp_path):
 
 def legacy_config(require_approval=True):
     return SimpleNamespace(
+        compliance=ComplianceConfig(postal_address="Test Co, 100 Main St, Austin, TX 78701"),
         channels=SimpleNamespace(email=SimpleNamespace(
             enabled=True, provider="instantly", require_approval=require_approval,
             max_daily_sends=50, send_to_risky=False)),

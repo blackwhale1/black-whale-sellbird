@@ -11,6 +11,7 @@ import io
 import logging
 
 from sellbird.gate import do_not_contact_match
+from sellbird.csv_safety import safe_cell
 from sellbird.state import StateManager
 
 logger = logging.getLogger("sellbird.export")
@@ -123,7 +124,7 @@ def to_csv(rows: list[dict]) -> str:
     writer = csv.DictWriter(buf, fieldnames=CSV_COLUMNS, extrasaction="ignore")
     writer.writeheader()
     for row in rows:
-        writer.writerow(row)
+        writer.writerow({key: safe_cell(row.get(key)) for key in CSV_COLUMNS})
     return buf.getvalue()
 
 
