@@ -90,8 +90,13 @@ def smtp_ref(mailbox_id: str) -> str:
 
 def keychain_token(token: dict, provider: str = "Microsoft") -> str:
     """The token as the keychain keeps it: the refresh token (and tenant)
-    only, never the access token, scopes or expiry."""
+    only (plus Gmail's validated scope), never the access token or expiry."""
     kept = {k: token[k] for k in _KEPT_TOKEN_FIELDS if token.get(k)}
+    if provider == "Google":
+        from sellbird.integrations.gmail import valid_granted_scope
+        if not valid_granted_scope(token.get("scope")):
+            raise ConnectRefused("Gmail sign-in has missing or unexpected permissions. Revoke and reconnect.")
+        kept["scope"] = token["scope"]
     raw = json.dumps(kept, separators=(",", ":"))
     if len(raw) > MAX_KEYCHAIN_TOKEN_CHARS:
         raise TokenTooLarge(provider)
@@ -547,7 +552,8 @@ class Inboxes:
 
     def readers(self) -> list[Inbox]:
         """Every inbox whose replies must be read before anything is sent."""
-        return [i for i in self.inboxes.values() if i.connected]
+        return [i for i in self.inboxes.values()
+                if i.connected or getattr(i.provider, "reauth_required", False)]
 
     def eligible(self, campaign_id: str) -> list[Inbox]:
         """Inboxes a new thread of this campaign may start on: sendable, and in

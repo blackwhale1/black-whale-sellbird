@@ -193,7 +193,7 @@ async def test_gmail_writes_the_headers_into_the_message():
     from tests.test_mail_identity import _config, _env, _gmail_transport, _Tokens
     sent = []
     provider = gmail.GmailProvider(_config(), _env(), _gmail_transport(sent),
-                                   tokens=_Tokens({"refresh_token": "r"}))
+                                   tokens=_Tokens({"refresh_token": "r", "scope": gmail.SCOPE}))
     assert (await provider.send_email("lee@example.net", "Hello", "Hi.",
                                       headers=[("List-Unsubscribe", "<mailto:u@example.invalid>")])).ok
     msg = email.message_from_bytes(base64.urlsafe_b64decode(sent[0]["raw"]))

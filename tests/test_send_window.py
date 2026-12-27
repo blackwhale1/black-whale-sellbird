@@ -597,6 +597,7 @@ async def test_precleared_country_wins_over_the_configured_prospect_country(stat
     provider = FakeProvider()
     sender = window_sender(state, provider, monkeypatch, operator_zone="Asia/Tokyo")
     monkeypatch.setattr(sender.config, "compliance", ComplianceConfig(
+        postal_address="123 Fixture Street, Test City, IL 00000",
         precleared={"prospect_country": "GB"}), raising=False)
     ok_de = {**OK_GB, "facts": {"recipient_country": "DE"}}
     sender.precleared = PreclearedClient(sender_country="GB", transport=precleared_mock(calls, ok_de))
@@ -832,7 +833,8 @@ def _patch_heartbeat_real_sender(monkeypatch, cfg, state, calls, stop, provider)
 
 
 def _quiet_cfg(**email):
-    return SellbirdConfig(**BASE, channels={"email": {
+    return SellbirdConfig(**BASE, compliance={"postal_address": "123 Fixture Street, Test City, IL 00000"},
+                          channels={"email": {
         "provider": "gmail", "require_approval": False, "send_window": {}, **email}})
 
 

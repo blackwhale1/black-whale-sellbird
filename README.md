@@ -204,7 +204,7 @@ sellbird dashboard
 - `HARVEY_*` environment variables still work when the `SELLBIRD_*` one isn't set; rename them when convenient.
 - The `harvey` command and `python -m harvey` still work for now and say they moved. They will be removed in a later release.
 - If you edited the tracked `harvey.yaml` directly, `git pull` stops with "your local changes would be overwritten". Run `git stash`, `git pull`, then `git stash pop`. Git carries your edits into `sellbird.yaml`. If it reports a conflict there, keep your lines, delete the conflict markers, and run `git stash drop`. Better still, put your settings in `sellbird.local.yaml`, which git never touches.
-- Docker: the service is now `sellbird`. Run `docker compose down`, `git pull`, `docker compose build`, then `docker compose up -d`. `HARVEY_UID`/`HARVEY_GID` are still read.
+- Docker: the service is now `sellbird`. Stop the old service and follow the private-state migration in [Docker](docs/docker.md) before rebuilding. `HARVEY_UID`/`HARVEY_GID` are still read.
 
 Links to `github.com/ethanplusai/harvey` keep working: GitHub redirects them here.
 
@@ -212,7 +212,7 @@ Links to `github.com/ethanplusai/harvey` keep working: GitHub redirects them her
 
 Your config, knowledge and data live in one home folder. Which one, first match wins:
 
-1. `SELLBIRD_HOME`, if you set it (the Docker image sets it to `/app`).
+1. `SELLBIRD_HOME`, if you set it (the Docker image sets it to a private `/state` directory).
 2. A checkout: the checkout folder itself, as before.
 3. Otherwise, for an installed package (`pip` or `pipx`), your user data folder:
 
@@ -256,3 +256,7 @@ See [CHANGELOG.md](CHANGELOG.md) for what changed in each release, and [follow @
 Sellbird is licensed under the [GNU Affero General Public License v3.0](LICENSE). Harvey releases up to 0.3.x were released under MIT, and that code keeps its MIT notice in [NOTICE](NOTICE).
 
 TrulyInbox links in this project are affiliate links: the maintainer may earn a commission, at no extra cost to you.
+
+### Security-focused fork upgrade notes
+
+See the [security hardening upgrade and release gates](docs/black-whale-security-upgrade.md) before upgrading this development fork.

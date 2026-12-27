@@ -146,7 +146,8 @@ async def test_gmail_says_which_sign_in_problem_it_is(monkeypatch, stored, statu
     client_cls = httpx.AsyncClient
     monkeypatch.setattr(gmail.httpx, "AsyncClient",
                         lambda **kw: client_cls(transport=httpx.MockTransport(respond), **kw))
-    monkeypatch.setattr(gmail, "_load_token", lambda: stored)
+    monkeypatch.setattr(gmail, "_load_token",
+                        lambda: {**stored, "scope": gmail.SCOPE} if stored else None)
     p = gmail.GmailProvider(SimpleNamespace(), SimpleNamespace(gmail_client_id="i", gmail_client_secret="s"))
     with pytest.raises(gmail.GmailError) as e:
         await p.get_replies()

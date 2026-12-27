@@ -109,12 +109,8 @@ def _load_token() -> dict | None:
 
 def _save_token(data: dict):
     token_file = current_home().m365_token_file
-    token_file.parent.mkdir(parents=True, exist_ok=True)
-    token_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    try:
-        token_file.chmod(0o600)
-    except OSError:
-        pass
+    from sellbird.textio import write_private_text
+    write_private_text(token_file, json.dumps(data, indent=2))
 
 
 def _token_url(tenant: str) -> str:

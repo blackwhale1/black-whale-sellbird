@@ -1,27 +1,41 @@
 services:
   sellbird:
+    platform: linux/amd64
     build:
       context: .
       args:
         SELLBIRD_UID: ${SELLBIRD_UID:-${HARVEY_UID:-1000}}
         SELLBIRD_GID: ${SELLBIRD_GID:-${HARVEY_GID:-1000}}
-    # Supported on native Linux. Keep the dashboard's loopback-only bind.
-    network_mode: host
-    command: ["dashboard"]
+        PYTHON_BASE_IMAGE: ${PYTHON_BASE_IMAGE:?Set a reviewed Python 3.12 slim-bookworm image digest}
+        CLAUDE_CODE_VERSION: ${CLAUDE_CODE_VERSION:?Set a reviewed exact Claude Code version}
+        CLAUDE_INSTALLER_SHA256: ${CLAUDE_INSTALLER_SHA256:?Set the SHA256 of the reviewed installer}
+    # Dedicated bridge; the published host port is IPv4 loopback only.
+    # Docker Engine >=28 is required (older releases had localhost publishing issues).
+    ports:
+      - "127.0.0.1:5555:5555"
+    networks:
+      - sellbird_private
+    command: ["dashboard", "--container-published"]
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=512m
+    shm_size: "256m"
     volumes:
-      # Mount the checkout directory, not individual config files: setup and
-      # training atomically replace files and create sellbird.local.yaml.
-      # Source, configuration, knowledge, and data therefore survive recreation.
-      # Sellbird reads .env itself; env_file would pin stale values at creation.
+      # Only a dedicated private state directory, not the source checkout.
       - type: bind
-        source: .
-        target: /app
+        source: ${SELLBIRD_STATE_DIR:?Set an existing private Sellbird state directory}
+        target: /state
         bind:
           create_host_path: false
-      # The Claude CLI refreshes OAuth tokens in place.
+      # Dedicated login home; never use your personal home or ~/.claude.
+      # The Claude CLI needs to refresh its own OAuth tokens in place.
       - type: bind
-        source: ${HOME}/.claude
-        target: /home/sellbird/.claude
+        source: ${SELLBIRD_CLAUDE_HOME:?Set an existing dedicated Claude login directory}
+        target: /home/sellbird
         bind:
           create_host_path: false
     restart: unless-stopped
@@ -31,3 +45,7 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+networks:
+  sellbird_private:
+    driver: bridge

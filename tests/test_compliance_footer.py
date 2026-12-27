@@ -66,22 +66,22 @@ async def test_replies_get_no_footer(state):
 
 
 @pytest.mark.asyncio
-async def test_without_an_address_cold_email_still_goes_with_the_opt_out_line(state, caplog):
+async def test_without_an_address_cold_email_is_held(state, caplog):
     pid = await seed_prospect(state, status="contacted")
     await _approved(state, pid)
     provider = FakeProvider()
     await _sender(state, provider, address="")._drain_due()
-    assert provider.sent[0]["body"] == "A short, plain note. Question?\n\n" + LINE
+    assert provider.sent == []
     assert "postal_address" in caplog.text
 
 
 @pytest.mark.asyncio
-async def test_both_lines_can_be_turned_off(state):
+async def test_both_lines_missing_cold_email_is_held(state):
     pid = await seed_prospect(state, status="contacted")
     await _approved(state, pid)
     provider = FakeProvider()
     await _sender(state, provider, address="", line="")._drain_due()
-    assert provider.sent[0]["body"] == "A short, plain note. Question?"
+    assert provider.sent == []
 
 
 @pytest.mark.asyncio
@@ -95,13 +95,15 @@ async def test_a_footer_already_in_the_body_is_not_added_twice(state):
 
 
 @pytest.mark.asyncio
-async def test_old_configs_without_a_compliance_section_still_send(state):
+async def test_old_configs_without_a_compliance_section_fail_closed(state):
     # Test configs (and any hand-built config) may lack the section entirely.
     pid = await seed_prospect(state, status="contacted")
     await _approved(state, pid)
     provider = FakeProvider()
-    await make_sender(state, provider)._drain_due()
-    assert provider.sent[0]["body"].endswith(LINE)
+    sender = make_sender(state, provider)
+    sender.config.compliance = None
+    await sender._drain_due()
+    assert provider.sent == []
 
 
 def test_the_gate_refuses_cold_email_missing_its_configured_address():
@@ -1073,3 +1075,30 @@ def test_an_italian_sign_off_is_not_an_opt_out_line(line):
     from pydantic import ValidationError
     with pytest.raises(ValidationError):
         ComplianceConfig(opt_out_line=line)
+
+
+@pytest.mark.asyncio
+async def test_missing_opt_out_holds_cold_even_with_valid_address(state):
+    pid = await seed_prospect(state, status="contacted")
+    item_id = await _approved(state, pid)
+    provider = FakeProvider()
+    await _sender(state, provider, line="")._drain_due()
+    assert provider.sent == []
+    item = await state.get_outbox_item(item_id)
+    assert item["status"] == "approved" and "opt_out_line" in item["error"]
+
+
+@pytest.mark.asyncio
+async def test_instantly_missing_footer_does_not_touch_provider(state):
+    config = SimpleNamespace(
+        channels=SimpleNamespace(email=SimpleNamespace(
+            enabled=True, provider="instantly", require_approval=False,
+            max_daily_sends=50, send_to_risky=False)),
+        compliance=ComplianceConfig(postal_address=""),
+    )
+    sender = Sender(None, state, config, EnvConfig())
+    sender.instantly = AsyncMock()
+    campaign = Campaign(id="c", name="Fictional draft",
+                        sequence=[EmailStep(step=1, subject="a note", body="Would this help?")])
+    await sender._deploy_campaign(campaign)
+    assert sender.instantly.mock_calls == []

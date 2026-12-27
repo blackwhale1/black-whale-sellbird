@@ -44,6 +44,7 @@ BASE = {
     "icp": {"industries": ["software"], "company_size": "10-50", "titles": ["VP"],
             "geography": ["US"]},
     "channels": {"email": {"provider": "smtp", "require_approval": True}},
+    "compliance": {"postal_address": "Test Co, 100 Main St, Austin, TX 78701"},
 }
 
 FAKE_CLAUDE = (

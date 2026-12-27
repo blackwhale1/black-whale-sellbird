@@ -84,7 +84,16 @@ def normalise_phone(value, default_country: str = "1") -> str:
 def is_stop(text: str) -> bool:
     """Is this inbound text an opt-out? "STOP", "Stop.", "stop please"."""
     words = re.findall(r"[a-z]+", str(text or "").lower())
-    return bool(words) and (words[0] in STOP_WORDS or " ".join(words[:2]) == "opt out")
+    if not words:
+        return False
+    if words[0] in STOP_WORDS or " ".join(words[:2]) == "opt out":
+        return True
+    flat = " ".join(words)
+    return bool(re.search(
+        r"\b(?:stop (?:texting|messaging|contacting|calling|sending)|"
+        r"(?:do not|don t|never) (?:text|message|contact|call|send)|"
+        r"no (?:more|further) (?:texts|messages|calls)|"
+        r"remove me|take me off|unsubscribe me|opt me out|opt out)\b", flat))
 
 
 def _clock(value, fallback: time) -> time:

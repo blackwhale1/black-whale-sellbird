@@ -765,12 +765,9 @@ class Handler:
         ])
 
     async def _suppress(self, email: str, reason: str, source: str) -> None:
-        """Suppress an address; a bad address or a database hiccup never stops
-        the opt-out or bounce handling around it (the status already changed)."""
-        try:
-            await self.state.add_suppression("address", email or "", reason, source)
-        except Exception as e:
-            logger.warning(f"Handler: could not suppress {email!r}: {e}")
+        """Persist the suppression before acknowledging the inbound message."""
+        if email and "@" in email:
+            await self.state.add_suppression("address", email, reason, source)
 
     async def _stop_colleagues(self, prospect):
         """A reply from anyone at a company stops the cold sequence to
@@ -838,6 +835,46 @@ class Handler:
             "Kept the message; no reply sent."
         )
 
+    async def _review_unknown_reply(self, lead_email, body, meta, reply_uuid):
+        """An alias is not proof of identity. Hold, do not answer, and record
+        explicit stop requests for the operator, even when no prospect matches."""
+        ref = meta.get("in_reply_to", "")
+        item = await self.state.find_outbox_by_message_id(ref) if ref else None
+        related = None
+        if (item and item.get("status") == "sent"
+                and (item.get("mailbox_id") or "") == (meta.get("mailbox_id") or "")):
+            related = await self.state.get_prospect(item["prospect_id"])
+        compliance = compliance_of(self.config)
+        ours = await self._our_text(related) if related else OurText([
+            *await self.state.get_footer_history(), compliance.postal_address,
+            compliance.opt_out_line, DEFAULT_OPT_OUT_LINE, PREVIOUS_DEFAULT_OPT_OUT_LINE,
+        ])
+        own = ours.remove(strip_quoted_reply(body)).strip()
+        opt_out = _opt_out_reason(own, own)
+        if not opt_out and not related:
+            logger.warning("Handler: no prospect found for %s", lead_email)
+            return
+        if opt_out:
+            if "@" in lead_email:
+                await self.state.add_suppression("address", lead_email, "opted_out", "unmatched reply")
+        if related and related.status != "opted_out":
+            # Stop pending outreach to the referenced contact but do not
+            # permanently label a different identity opted out from a header.
+            await self.state.update_prospect_status(related.id, "replied")
+            await self.state.cancel_pending_outbox_for_prospect(related.id)
+        note = ("Possible alias opt-out: sender suppressed; confirm the referenced contact's identity."
+                if opt_out and related else
+                "Unmatched opt-out: sender suppressed; check whether another contact should be blocked."
+                if opt_out else "Reply from an unrecognized address; verify identity before replying.")
+        key = meta.get("dedup_key") or reply_uuid or meta.get("message_id") or ""
+        await self.state.add_lead(
+            source="email", via="reply_review", email=lead_email,
+            prospect_id=related.id if related else "", form_name="Reply requires review",
+            message=own[:4000], status="held", note=note, mailbox_id=meta.get("mailbox_id") or "",
+            dedup_key="reply-review:" + key if key else "")
+        await self.state.log_action("escalation", "handler", {
+            "reason": note, "prospect_email": lead_email, "reply_preview": own[:200]})
+
     async def _process_reply(
         self,
         lead_email: str,
@@ -850,7 +887,7 @@ class Handler:
         # Find the prospect by email (indexed lookup)
         prospect = await self.state.get_prospect_by_email(lead_email)
         if not prospect:
-            logger.warning(f"Handler: No prospect found for {lead_email}")
+            await self._review_unknown_reply(lead_email, reply_text, reply_meta or {}, reply_uuid)
             return
 
         # Their words, without what we sent them. The keyword checks below
@@ -1125,7 +1162,8 @@ class Handler:
                          "reply_preview": reply_text[:200]},
             )
             logger.info(f"Handler: {lead_email} wrote after their opt-out was undone. Handed to you.")
-        elif held_reasons := self._instantly_reply_held(prospect, response):
+        elif held_reasons := (["sending is paused"] if await self.state.get_setting(KILL_SWITCH_KEY)
+                              else self._instantly_reply_held(prospect, response)):
             # Instantly sends at once, with no Outbox to hold it in: an answer
             # the gate or the autopilot review stops goes to you instead.
             await self.state.update_conversation(convo.id, status="needs_human")
@@ -1171,7 +1209,7 @@ class Handler:
         inboxes = await load_inboxes(self.state, self.config, self.env, self.provider,
                                      secrets=self.secrets, cache=self._inbox_providers)
         if not inboxes.several:
-            if not self.provider.is_configured():
+            if not self.provider.is_configured() and not getattr(self.provider, "reauth_required", False):
                 logger.debug(
                     f"Handler: provider '{self.provider.name}' not configured yet."
                 )
@@ -1284,12 +1322,17 @@ class Handler:
         complete = True
         for msg in inbound:
             dedup_key = msg.provider_id or msg.message_id
-            if not dedup_key or await self.state.is_reply_processed(dedup_key):
+            if not dedup_key:
+                complete = False
+                self.last_read_problem = "An inbound message has no reliable identifier."
                 continue
-            consumed = True
+            if mailbox_id is not None:
+                dedup_key = f"mailbox:{mailbox_id}:{provider.name}:{dedup_key}"
+            if await self.state.is_reply_processed(dedup_key):
+                continue
             try:
                 if msg.is_bounce:
-                    await self._handle_bounce(msg)
+                    await self._handle_bounce(msg, mailbox_id=mailbox_id)
                 elif is_form_notification(msg.from_email, self.config) \
                         and await self.state.get_prospect_by_email(msg.from_email) is None \
                         and await self._take_form_lead(msg, mailbox_id):
@@ -1302,13 +1345,15 @@ class Handler:
                         reply_meta={
                             "thread_ref": msg.thread_ref,
                             "message_id": msg.message_id,
+                            "in_reply_to": msg.in_reply_to,
+                            "dedup_key": dedup_key,
                             "subject": msg.subject,
                             **({"mailbox_id": mailbox_id} if mailbox_id is not None else {}),
                         },
                     )
+                await self.state.mark_reply_processed(dedup_key)
                 handled += 1
             except BrainUnavailable as e:
-                consumed = False
                 complete = False
                 logger.error(f"Handler: stopping; replies are left for later ({e}).")
                 break
@@ -1316,9 +1361,6 @@ class Handler:
                 logger.error(f"Handler: error processing {msg.from_email}: {e}")
                 self.last_read_problem = f"a reply from {msg.from_email} couldn't be handled ({e})"
                 complete = False
-            finally:
-                if consumed:
-                    await self.state.mark_reply_processed(dedup_key)
 
         where = f" in {label}" if label else ""
         if handled:
@@ -1329,14 +1371,25 @@ class Handler:
             # Every reply read was handled: the provider may start its next
             # read after these (Gmail's history marker). Not otherwise, so
             # what wasn't handled is read again.
-            provider.confirm_read()
+            try:
+                acknowledge = getattr(provider, "acknowledge_read", None)
+                if acknowledge is None:
+                    provider.confirm_read()
+                elif not await acknowledge():
+                    self.last_read_problem = f"{name}: more unread messages remain; sending is held."
+                    complete = False
+            except Exception as e:
+                self.last_read_problem = f"{name}: could not acknowledge processed mail ({e})"
+                logger.error(self.last_read_problem)
+                complete = False
         return complete
 
-    async def _handle_bounce(self, msg):
+    async def _handle_bounce(self, msg, mailbox_id=None):
         """A bounce is a data bug AND a reputation threat. Fix both."""
         outbox_item = await self.state.find_outbox_by_message_id(msg.in_reply_to)
         prospect = None
-        if outbox_item:
+        if (outbox_item and outbox_item.get("status") == "sent"
+                and (outbox_item.get("mailbox_id") or "") == (mailbox_id or "")):
             prospect = await self.state.get_prospect(outbox_item["prospect_id"])
 
         if prospect:
@@ -1356,6 +1409,8 @@ class Handler:
                 f"Handler: bounce received ({msg.subject[:60]}) but couldn't "
                 "match it to a sent email."
             )
+            await self.state.log_action("unmatched_bounce", "handler", {"subject": msg.subject[:200]})
+            return  # unrelated mail does not contribute to the bounce rate
 
         bounces = await self.state.increment_setting(BOUNCE_COUNT_KEY)
         total_sent = await self.state.count_outbox_sent()
@@ -1410,6 +1465,7 @@ class Handler:
             in_reply_to=reply_meta.get("message_id", ""),
             approved_by="" if require_approval else "autopilot",
             mailbox_id=reply_meta.get("mailbox_id", ""),
+            reply_key=reply_meta.get("dedup_key", ""),
         )
         if item_id:
             await self.state.delete_setting(review_key)

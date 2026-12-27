@@ -7,7 +7,10 @@ Windows tool, may not be UTF-8: those are still read, with a warning.
 
 import locale
 import logging
+import os
+import stat
 import sys
+import tempfile
 from pathlib import Path
 
 logger = logging.getLogger("sellbird.textio")
@@ -46,3 +49,37 @@ def utf8_stdio(*streams):
             stream.reconfigure(encoding="utf-8", errors=errors)
         except (AttributeError, ValueError, OSError):
             pass  # not a reconfigurable text stream (tests, embedded use)
+
+
+def write_private_text(path, text: str) -> None:
+    """Atomically write a secret file, private from creation on POSIX.
+
+    Never follow or overwrite a symlink or special file. On Windows, the
+    parent directory's ACL must restrict other users; POSIX bits aren't ACLs.
+    This prevents accidental cleartext exposure via permissive file modes;
+    it does not encrypt the contents or protect against the same OS user.
+    """
+    path = Path(path)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        info = None
+    if info is not None and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1):
+        raise OSError("Refusing to replace a linked or non-regular secret file")
+    if info is not None and os.name != "nt" and info.st_uid != os.getuid():
+        raise OSError("Refusing to replace another user's secret file")
+    fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            if os.name != "nt":
+                os.fchmod(handle.fileno(), 0o600)
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(name, path)
+    finally:
+        try:
+            os.unlink(name)
+        except FileNotFoundError:
+            pass

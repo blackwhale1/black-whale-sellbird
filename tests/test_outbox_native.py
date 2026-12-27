@@ -60,6 +60,9 @@ class FakeProvider(MailProvider):
 
 
 class Cfg:
+    from sellbird.config import ComplianceConfig
+    compliance = ComplianceConfig(postal_address="Acme Test Co, 100 Main St, Austin, TX 78701")
+
     class persona:
         name = "Sellbird"; email = "sellbird@x.co"; company = "X"; role = "BD"; tone = "direct"
 

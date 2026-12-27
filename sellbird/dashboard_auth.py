@@ -300,8 +300,8 @@ def is_loopback(host: str) -> bool:
 # once and for two minutes; a session lasts twelve hours and can be signed
 # out from Your agent, and switching the agent off signs every pane out.
 #
-# What this does not change: whoever drives that pane can click what the
-# person can click there. The person sees the pane, and chooses to use it.
+# A pane is agent-delegated, not human authorization. AgentPolicy limits it
+# to approved reads, navigation and safety actions.
 
 PANE_PATH = "/api/pane/redeem"
 
@@ -578,8 +578,7 @@ class DashboardGuard:
                     return await deny(503, "token_unavailable", self._same_tokens_message())
                 if bearer_ok(authorization, agent_token):
                     principal = "agent"
-            # A pane the agent opened with a sign-in code: the person's own
-            # session in that pane, signed out with the agent switch.
+            # An agent-delegated pane session, signed out with the agent switch.
             if principal is None and self.panes is not None and self.panes.check(authorization):
                 principal = "pane"
             if principal is None:

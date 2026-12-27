@@ -47,7 +47,17 @@ TOKEN_FILE = PROJECT_ROOT / "data" / "gmail_token.json"
 API_BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
-SCOPE = "https://www.googleapis.com/auth/gmail.modify"
+# This integration reads messages/history and sends RFC822 messages directly.
+# It never edits or deletes messages or labels; do not request gmail.modify.
+SCOPE = ("https://www.googleapis.com/auth/gmail.readonly "
+         "https://www.googleapis.com/auth/gmail.send")
+def valid_granted_scope(scope) -> bool:
+    return isinstance(scope, str) and set(scope.split()) == set(SCOPE.split())
+
+
+_SCOPE_PROBLEM = ("Gmail saved sign-in has missing or unexpected permissions. "
+                  "Revoke Sellbird's previous authorization in Google and "
+                  "connect the inbox again (sellbird gmail auth for the main inbox).")
 LOOPBACK_PORT = 8765
 MAX_INBOX_PAGES = 40
 # A full 7-day read runs at least this often, whatever the history says.
@@ -89,12 +99,8 @@ def _load_token() -> dict | None:
 
 def _save_token(data: dict):
     token_file = current_home().gmail_token_file
-    token_file.parent.mkdir(parents=True, exist_ok=True)
-    token_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    try:
-        token_file.chmod(0o600)
-    except OSError:
-        pass
+    from sellbird.textio import write_private_text
+    write_private_text(token_file, json.dumps(data, indent=2))
 
 
 class GmailProvider(MailProvider):
@@ -129,7 +135,15 @@ class GmailProvider(MailProvider):
         self._tokens = tokens
 
     def _load(self) -> dict | None:
-        return self._tokens.load() if self._tokens else _load_token()
+        data = self._tokens.load() if self._tokens else _load_token()
+        if data and not valid_granted_scope(data.get("scope")):
+            self._token_problem = _SCOPE_PROBLEM
+            return None
+        return data
+
+    @property
+    def reauth_required(self) -> bool:
+        return self._token_problem == _SCOPE_PROBLEM
 
     def _client(self) -> httpx.AsyncClient:
         # Only an injected transport is passed, so the default stays httpx's own.
@@ -141,14 +155,17 @@ class GmailProvider(MailProvider):
 
     async def _token(self) -> str | None:
         """Valid access token, refreshing via the stored refresh token."""
-        if self._access_token and time.time() < self._access_expires - 60:
-            return self._access_token
+        self._token_problem = ""
         stored = self._load()
         if not stored:
-            self._token_problem = missing_token_text(
+            self._access_token = ""
+            self._access_expires = 0.0
+            self._token_problem = self._token_problem or missing_token_text(
                 self._tokens, "not signed in to Gmail. Run 'sellbird gmail auth'.")
             logger.error("Gmail: " + self._token_problem)
             return None
+        if self._access_token and time.time() < self._access_expires - 60:
+            return self._access_token
         # Why there's no token, for whoever asked (get_replies says it).
         unreachable = ("couldn't reach Google to refresh the Gmail sign-in{}; "
                        "Sellbird tries again next cycle.")
@@ -185,6 +202,11 @@ class GmailProvider(MailProvider):
         if not isinstance(token, str) or not token:
             self._token_problem = unreachable.format(" (no token in Google's answer)")
             logger.error("Gmail token refresh returned no access token.")
+            return None
+        if "scope" in data and not valid_granted_scope(data["scope"]):
+            self._token_problem = _SCOPE_PROBLEM
+            self._access_token = ""
+            self._access_expires = 0.0
             return None
         self._token_problem = ""
         try:
@@ -570,13 +592,14 @@ class GmailProvider(MailProvider):
     async def test_connection(self) -> tuple[bool, str]:
         if not self.client_id or not self.client_secret:
             return False, "GMAIL_CLIENT_ID / GMAIL_CLIENT_SECRET missing from .env"
+        self._token_problem = ""
         if not self._load():
-            return False, missing_token_text(
+            return False, self._token_problem or missing_token_text(
                 self._tokens, "Not authorized yet — run 'sellbird gmail auth'")
         data = await self._request("GET", "/profile")
         if data and data.get("emailAddress"):
             return True, f"Connected as {data['emailAddress']}"
-        return False, "Token refresh or profile fetch failed"
+        return False, self._token_problem or "Token refresh or profile fetch failed"
 
 
 def authorized_address(access_token: str, transport=None) -> str:
@@ -678,9 +701,15 @@ def run_auth_flow(client_id: str, client_secret: str, *,
         print("  Google returned no refresh token. Remove Sellbird from your"
               " account's third-party access list and retry.")
         return False
+    granted = data.get("scope", SCOPE)
+    # New sign-ins must not retain broader grants from an older authorization.
+    if not valid_granted_scope(granted):
+        print("  Gmail granted unexpected permissions. Revoke the previous Sellbird "
+              "authorization in your Google account and sign in again.")
+        return False
     record = {
         "refresh_token": data["refresh_token"],
-        "scope": data.get("scope", SCOPE),
+        "scope": granted,
         "obtained_at": int(time.time()),
     }
     if not _store_authorized(record, data.get("access_token", ""), save=save,

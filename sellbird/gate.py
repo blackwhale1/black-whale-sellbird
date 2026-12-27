@@ -258,10 +258,8 @@ _FILE_ENDINGS = frozenset("""
     js ts pdf png jpg jpeg gif svg webp heic txt csv doc docx xls xlsx ppt pptx key pages
     json yaml yml toml xml html htm css exe dmg msi bat ini cfg mp3 mp4 wav
 """.split())
-# A bare "name.ending" with no path or www. is a link when the ending is a
-# real one: any two letters (country codes), or one of these. A path or
-# www. makes anything a link. Prose with a missing space ("here.Then",
-# "approx.half") has neither.
+# Recognized endings help normalize deliberately spaced/spoken links.
+# Bare domains with unfamiliar endings also trigger human review.
 _KNOWN_ENDINGS = frozenset("""
     com net org info biz name pro mobi asia tel xxx io ai app dev xyz site online store shop
     tech cloud page agency studio digital email live life media news blog club world today
@@ -272,7 +270,7 @@ _KNOWN_ENDINGS = frozenset("""
     finance capital fund trade market markets exchange loans credit insurance legal law
     health care clinic dental doctor coach academy school university courses training jobs
     careers events tickets travel tours hotel homes house realty estate properties land
-    gov edu mil int test example invalid localhost onion
+    gov edu mil int test example invalid localhost onion support help
 """.split())
 _ENDINGS_RE = "|".join(sorted(_KNOWN_ENDINGS, key=len, reverse=True))
 _ZERO_WIDTH_RE = re.compile("[\u200b-\u200f\u2060\ufeff]")
@@ -336,8 +334,9 @@ def find_links(text: str) -> list[tuple[str, str]]:
     for m in _BARE_RE.finditer(rest):
         ending, has_path = m.group(2).lower(), bool(m.group(3))
         www = m.group(1).lower().startswith("www.")
-        if not has_path and not www and (ending in _FILE_ENDINGS or not (
-                len(ending) == 2 or ending in _KNOWN_ENDINGS)):
+        # Fail conservatively for unreviewed mail. The public suffix set
+        # changes, and unknown endings can still be clickable domains.
+        if not has_path and not www and ending in _FILE_ENDINGS:
             continue
         host = _host(m.group(1))
         found.append((host, host + (m.group(3) or "").split("?")[0].split("#")[0]))

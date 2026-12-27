@@ -5,8 +5,8 @@ Config (sellbird.yaml, .env), knowledge (prompts/, skills/) and state (data/)
 all live in one home folder. Which folder depends on how the app was
 installed, decided once at import:
 
-- ``SELLBIRD_HOME`` set: that folder. Docker pins it to /app, which is not a
-  checkout (no pyproject.toml) but is where the volumes are mounted.
+- ``SELLBIRD_HOME`` set: that folder. Docker pins it to /state, a private writable mount
+  kept separate from the read-only application image.
 - A source checkout (pyproject.toml next to sellbird/): the checkout itself,
   so a clone keeps working in place exactly as before.
 - Anything else (a pipx or pip install into site-packages): a per-user

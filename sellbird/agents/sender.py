@@ -355,12 +355,18 @@ class Sender:
         # approval here. Fail closed rather than silently bypass the setting,
         # including retries of an already-created remote campaign.
         await sync_sending_mode(self.config, self.state)
+        if await self.state.get_setting(KILL_SWITCH_KEY):
+            logger.warning("Sender: campaign deployment held while sending is paused.")
+            return
         if getattr(self.config.channels.email, "require_approval", True):
             logger.warning(
                 "Sender: Instantly campaign held because require_approval is true. "
                 "Use a native mail provider for outbox review, or explicitly set "
                 "channels.email.require_approval: false for Instantly autopilot."
             )
+            return
+        if notice := compliance_notice(self.config):
+            logger.warning(f"Sender: {notice}")
             return
         logger.info(f"Sender: Deploying campaign '{campaign.name}'...")
 
@@ -393,6 +399,8 @@ class Sender:
                 f"{campaign_id}. Resuming deploy instead of recreating."
             )
         else:
+            if await self.state.get_setting(KILL_SWITCH_KEY):
+                return
             instantly_campaign = await self.instantly.create_campaign(campaign.name)
             if not instantly_campaign or not isinstance(instantly_campaign, dict):
                 logger.error(f"Sender: Failed to create Instantly campaign: {campaign.name}")
@@ -419,6 +427,8 @@ class Sender:
         ]
 
         await self.state.remember_footer_lines(compliance_footer_lines(self.config))
+        if await self.state.get_setting(KILL_SWITCH_KEY):
+            return
         result = await self.instantly.set_campaign_emails(campaign_id, sequences)
         if result is None:
             logger.error(f"Sender: Failed to set emails for campaign {campaign_id}")
@@ -485,6 +495,8 @@ class Sender:
                 logger.info(
                     f"Sender: Leads for '{campaign.name}' already staged. Retrying activation."
                 )
+                if await self.state.get_setting(KILL_SWITCH_KEY):
+                    return
                 if await self.instantly.activate_campaign(campaign_id) is not None:
                     await self.state.update_campaign(campaign.id, status="active")
                     logger.info(f"Sender: Campaign '{campaign.name}' activated on retry.")
@@ -522,6 +534,8 @@ class Sender:
             for p in prospects
         ]
 
+        if await self.state.get_setting(KILL_SWITCH_KEY):
+            return
         result = await self.instantly.add_leads(campaign_id, leads)
         if result is None:
             logger.error(f"Sender: Failed to add leads to campaign {campaign_id}")
@@ -534,6 +548,8 @@ class Sender:
             await self.state.update_prospect_status(prospect.id, "contacted")
 
         # 4. Activate campaign
+        if await self.state.get_setting(KILL_SWITCH_KEY):
+            return
         result = await self.instantly.activate_campaign(campaign_id)
         if result is None:
             logger.error(
@@ -837,6 +853,17 @@ class Sender:
             colleague = await self.state.colleague_who_replied(prospect.id)
             if colleague:
                 return "cancelled", f"{COLLEAGUE_REPLIED} ({colleague})"
+        # A permanent do-not-contact prohibition takes precedence over a
+        # fixable footer configuration issue. Never leave a prohibited
+        # recipient approved merely because the footer is also missing.
+        if listed := do_not_contact_match(item["to_email"], live_do_not_contact(self.config)):
+            return "failed", f"gate: '{listed}' is on the do-not-contact list"
+        # Human approval cannot override mandatory cold-email footer fields.
+        # Keep the approval so it can be retried after the owner fixes config;
+        # replies can still go out and suppression rules above still apply.
+        if item["kind"] == "sequence" and (notice := compliance_notice(self.config)):
+            logger.warning(f"Sender: {notice}")
+            return "approved", notice[:300]
         # Sellbird's writing rules (no dashes, no exclamation marks, no AI
         # phrases): a draft that breaks them waits for an edit instead of
         # going out. Length and shape were checked when it was written, so an
@@ -1174,6 +1201,13 @@ class Sender:
                                                     error=f"held: {NO_HEADERS_HOLD}")
                 continue
             extra = {"headers": headers} if headers else {}
+            if await self.state.get_setting(KILL_SWITCH_KEY):
+                # Nothing was sent yet. Leave approval intact; retry only
+                # after the owner resumes. In-flight provider calls cannot
+                # be recalled by a local pause.
+                await self.state.update_outbox_item(item["id"], status="approved",
+                                                    error="held: sending paused")
+                break
             try:
                 result = await provider.send_email(
                     item["to_email"], item["subject"], body,

@@ -187,13 +187,8 @@ def sqlite_query(db_path):
 
 
 def _cell(value):
-    """Text from websites must not run as a spreadsheet formula."""
-    if isinstance(value, (int, float)):
-        return value
-    text = str(value or "")
-    if text.lstrip().startswith(("=", "+", "-", "@")) or text.startswith(("\t", "\r", "\n")):
-        return "'" + text
-    return text
+    from sellbird.csv_safety import safe_cell
+    return safe_cell(value)
 
 
 def to_csv(rows: list[dict]) -> str:

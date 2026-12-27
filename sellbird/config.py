@@ -627,8 +627,7 @@ def compliance_footer_lines(config) -> list[str]:
 
 
 def compliance_notice(config) -> str:
-    """A plain-language warning when cold email goes out without a postal
-    address, or "". Sending isn't held for it: this is the nudge."""
+    """Reason cold email must wait for mandatory footer configuration, or empty."""
     email = getattr(getattr(config, "channels", None), "email", None)
     if not getattr(email, "enabled", False):
         return ""
@@ -642,7 +641,7 @@ def compliance_notice(config) -> str:
     if not missing:
         return ""
     return (
-        "Cold emails will go out without " + " or ".join(missing) + ". US law "
+        "Cold email is blocked until you configure " + " and ".join(missing) + ". US law "
         "(CAN-SPAM) requires both in every cold email. Set them in sellbird.yaml "
         "(or sellbird.local.yaml if you trained Sellbird)."
     )
