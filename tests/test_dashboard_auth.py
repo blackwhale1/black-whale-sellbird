@@ -705,7 +705,9 @@ def test_container_published_keeps_loopback_url_and_token_out_of_logs(env, monke
     import uvicorn
     original = dash.Path.is_file
     monkeypatch.setenv("SELLBIRD_DOCKER_IMAGE", "1")
-    monkeypatch.setattr(dash.Path, "is_file", lambda p: str(p) == "/.dockerenv" or original(p))
+    # Compare paths rather than their platform-specific string representations.
+    marker = dash.Path("/.dockerenv")
+    monkeypatch.setattr(dash.Path, "is_file", lambda p: p == marker or original(p))
     calls = []
     monkeypatch.setattr(uvicorn, "run", lambda app, **k: calls.append(k))
     dash.start_dashboard(container_published=True)
